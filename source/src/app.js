@@ -240,7 +240,7 @@ function renderPorts() {
   S.ports.forEach(p => {
     if (p.lat == null || p.lon == null) return;
     const m = L.circleMarker([p.lat, p.lon], { radius: 9, color: '#fff', weight: 2, fillColor: '#c0392b', fillOpacity: 0.95 }).bindTooltip(p.name || 'Ort', { direction: 'top' });
-    m.bindPopup(() => `<b>${esc(p.name)}</b><br><span class="hint">${esc([p.region, p.typ].filter(Boolean).join(' · '))}</span>${p.schutz && p.schutz !== 'unbekannt' ? `<div>Meltemi-Schutz: ${esc(p.schutz)}</div>` : ''}${p.note ? `<div>${esc(p.note)}</div>` : ''}${reach(p.lat, p.lon)}<button class="btn sm" data-a="port-edit" data-id="${esc(p.id)}">Bearbeiten</button><button class="btn sm" data-a="anchor-from" data-lat="${p.lat}" data-lon="${p.lon}">Ankerplatz hier</button>`);
+    m.bindPopup(() => `<b>${esc(p.name)}</b><br><span class="hint">${esc([p.region, p.typ].filter(Boolean).join(' · '))}</span>${p.schutz && p.schutz !== 'unbekannt' ? `<div>Meltemi-Schutz: ${esc(p.schutz)}</div>` : ''}${p.note ? `<div>${esc(p.note)}</div>` : ''}${esysLink(p.region) ? `<div>${esysLink(p.region)}</div>` : ''}${reach(p.lat, p.lon)}<button class="btn sm" data-a="port-edit" data-id="${esc(p.id)}">Bearbeiten</button><button class="btn sm" data-a="anchor-from" data-lat="${p.lat}" data-lon="${p.lon}">Ankerplatz hier</button>`);
     m.addTo(LG.ports);
   });
 }
@@ -392,6 +392,7 @@ function tOrte() {
   let h = `<div class="card"><div class="row sb"><h2>Orte (${S.ports.length})</h2><button class="btn sm pri" data-a="port-add">+ Neu</button></div>
    <input id="f_port" placeholder="Suchen: Name, Insel, Notiz …" data-filter="1">
    <div class="row" style="margin:8px 0 2px">${SEED.some(s => { const p = S.ports.find(q => q.id === seedId(s)); return !p || (p.lat == null && s[6]); }) ? '<button class="btn sm" data-a="seed-load">Vorlage Dodekanes laden</button>' : ''}${S.ports.some(p => p.kw && p.lat == null) ? '<button class="btn sm" data-a="seed-pos">Positionen ergänzen</button>' : ''}</div>
+   <div class="hint" style="margin-top:6px">Hafenhandbuch (online, nur mit Internet): ${[['Kos', 'Kos'], ['Pserimos', 'Pserimos'], ['Kalymnos', 'Kalymnos'], ['Leros', 'Leros'], ['Lipsi', 'Lipsi'], ['Patmos', 'Patmos'], ['Arki', 'Arki'], ['Agathonisi', 'Agathonisi']].map(([l, r]) => `<a href="${esysUrl(r)}" target="_blank" rel="noopener">${l}</a>`).join(' · ')} · <a href="https://www.esys.org/rev_info/Griechenland/Sporaden_Sued.html" target="_blank" rel="noopener">Übersicht</a><br>Quelle: ESYS, Peter O. Walter, ohne Gewähr für Koordinaten und Tiefen.</div>
    <div class="hint" style="margin-top:6px">Eure eigene Törn-Datenbank mit Notizen. Häfen aus OpenStreetMap findest du auf der Karte und kannst sie dort per Tipp hierher übernehmen.</div></div>`;
   if (!l.length) return h + `<div class="empty">${S.ports.length ? 'Keine Treffer.' : 'Noch keine Orte.'}</div>`;
   h += '<div class="card">';
@@ -400,7 +401,7 @@ function tOrte() {
     h += `<div class="entry"><div class="ic">${p.typ === 'Ankerbucht' ? '⚓' : p.typ === 'Muring / Boje' ? '🟠' : '🏝️'}</div><div class="bd"><div class="ti">${esc(p.name)}${p.rating ? ' · ' + '★'.repeat(p.rating) : ''}</div>
      <div class="dt">${esc([p.region, p.typ].filter(Boolean).join(' · '))}${p.lat != null ? ' · ' + esc(fmtPos(p.lat, p.lon)) : ''}</div>
      <div>${p.schutz && p.schutz !== 'unbekannt' ? `<span class="chip ${sc}">Meltemi-Schutz: ${esc(p.schutz)}</span>` : ''}${p.preis != null ? `<span class="chip">${esc(eur(p.preis))}/Nacht</span>` : ''}${p.strom ? '<span class="chip">Strom</span>' : ''}${p.wasser ? '<span class="chip">Wasser</span>' : ''}</div>
-     ${p.note ? `<div class="tx">${esc(p.note)}</div>` : ''}${p.lat != null ? `<button class="btn sm" style="margin-top:6px" data-a="port-map" data-id="${esc(p.id)}">Auf Karte zeigen</button>` : ''}</div>
+     ${p.note ? `<div class="tx">${esc(p.note)}</div>` : ''}${esysLink(p.region) ? `<div class="hint" style="margin-top:4px">${esysLink(p.region)}</div>` : ''}${p.lat != null ? `<button class="btn sm" style="margin-top:6px" data-a="port-map" data-id="${esc(p.id)}">Auf Karte zeigen</button>` : ''}</div>
      <div class="ac"><button class="ibtn" data-a="port-edit" data-id="${esc(p.id)}" aria-label="Bearbeiten">✎</button><button class="ibtn" data-a="port-del" data-id="${esc(p.id)}" aria-label="Löschen">🗑</button></div></div>`;
   });
   return h + '</div>';
@@ -890,6 +891,9 @@ const SEED = [
   ['Agathonisi (Port San Giorgio)', 'Agathonisi', 'Hafen / Marina', 'agathonisi|agios georgios', [37.40, 37.52, 26.90, 27.05], 'Hafen der nördlichsten Insel der Gruppe.', [37.4567, 26.9667], 'unbekannt'],
   ['Farmakonisi', 'Farmakonisi', 'Ankerbucht', 'farmakonisi|pharmakonisi', [37.22, 37.34, 26.92, 27.05], 'Kleine, militärisch genutzte Insel – Zutritt und Ankern vorab klären.', null, 'unbekannt']
 ];
+const ESYS = { Kos: 'kos', Pserimos: 'Pserimos', Kalymnos: 'kalymnos', Telendos: 'kalymnos', Leros: 'leros', Lipsi: 'lipso', Patmos: 'patmos', Arki: 'arki', Marathi: 'arki', Agathonisi: 'agathonisi' };
+const esysUrl = r => (ESYS[r] ? 'https://www.esys.org/rev_info/Griechenland/' + ESYS[r] + '.html' : '');
+const esysLink = r => (esysUrl(r) ? `<a href="${esysUrl(r)}" target="_blank" rel="noopener">Hafenhandbuch ESYS ↗</a>` : '');
 const seedId = s => 'seed-' + s[0].toLowerCase().replace(/[^a-z0-9]+/g, '-');
 async function seedLoad() {
   let n = 0;
