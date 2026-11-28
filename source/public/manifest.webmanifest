@@ -1,0 +1,17 @@
+{
+  "name": "Törn-Logbuch",
+  "short_name": "Törn-Logbuch",
+  "description": "Gemeinsames Segel-Logbuch mit Karte, GPS und Ankeralarm",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0d1925",
+  "theme_color": "#0b6e8a",
+  "lang": "de",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "name": "toern-log",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "firebase": "^13.4.0",
+    "leaflet": "^1.9.4",
+    "puppeteer-core": "^25.19.0"
+  }
+}

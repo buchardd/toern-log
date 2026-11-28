@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b6e8a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Törn-Logbuch">
+<title>Törn-Logbuch</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <div id="head"></div>
+  <div id="tabs"></div>
+  <div id="view" hidden></div>
+  <div id="mapview">
+    <div class="mapbar">
+      <button class="btn" id="b_gps" data-a="gps-toggle">📡 GPS</button>
+      <button class="btn" id="b_follow" data-a="follow">🎯 Folgen</button>
+      <button class="btn" id="b_track" data-a="track-toggle">⏺ Track</button>
+      <button class="btn" id="b_wake" data-a="wake-toggle">🔆 Wach</button>
+      <button class="btn pri" data-a="entry-here">➕ Eintrag</button>
+      <button class="btn" data-a="osm-load">⟳ Häfen</button>
+    </div>
+    <div class="mapbar">
+      <label class="tg"><input type="checkbox" data-layer="sea" checked> Seezeichen</label>
+      <label class="tg"><input type="checkbox" data-layer="osm" checked> Häfen (OSM)</label>
+      <label class="tg"><input type="checkbox" data-layer="ports" checked> Orte</label>
+      <label class="tg"><input type="checkbox" data-layer="entries" checked> Einträge</label>
+      <label class="tg"><input type="checkbox" data-layer="tracks" checked> Tracks</label>
+    </div>
+    <div id="gpsinfo"></div>
+    <div id="map"></div>
+  </div>
+</div>
+<div id="ov" hidden>
+  <div class="sheet">
+    <div class="sh-h"><b id="m_title"></b><button class="ibtn" id="m_x" data-a="m-close" aria-label="Schließen">✕</button></div>
+    <div id="m_body"></div>
+    <div class="err" id="m_err"></div>
+    <div class="sh-f"><button class="btn" id="m_cancel" data-a="m-close">Abbrechen</button><button class="btn pri" id="m_save" data-a="m-save">Speichern</button></div>
+  </div>
+</div>
+<div id="alarm" hidden><span id="alarm_msg"></span><button data-a="alarm-silence">Stumm</button></div>
+<div id="toast"></div>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

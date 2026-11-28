@@ -1,0 +1,10 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Alle Daten liegen unter crews/<64-stelliger-Hash-des-Crew-Codes>/...
+    // Zugriff nur für angemeldete Geräte (anonym) und nur mit Kenntnis des Crew-Codes.
+    match /crews/{crewId}/{document=**} {
+      allow read, write: if request.auth != null && crewId.size() == 64;
+    }
+  }
+}
