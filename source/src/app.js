@@ -1,6 +1,7 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import './style.css';
+import './theme.css';
 import { $, esc, num, uid, toInput, fromInput, fmtT, fmtDay, fmtDS, dayKey, eur, f1, parsePos, fmtPos, dist, bearing } from './util.js';
 import { sha256hex, cloudConfigured, createCloudStore, createLocalStore } from './store.js';
 import { KINDS, fetchOsm, describeTags, cacheGet, cacheSet } from './osm.js';
@@ -286,9 +287,9 @@ async function loadOsm(force) {
 
 /* ---------- Tabs ---------- */
 const TABS = [
-  { id: 'karte', l: 'Karte' }, { id: 'log', l: 'Logbuch', fn: tLog }, { id: 'plan', l: 'Planung', fn: tPlan }, { id: 'wx', l: 'Wetter', fn: tWx }, { id: 'anker', l: 'Anker', fn: tAnker },
-  { id: 'crew', l: 'Crew & Wache', fn: tCrew }, { id: 'orte', l: 'Orte', fn: tOrte },
-  { id: 'kasse', l: 'Bordkasse', fn: tKasse }, { id: 'check', l: 'Checklisten', fn: tCheck }
+  { id: 'karte', l: 'Karte', i: '🗺️' }, { id: 'log', l: 'Logbuch', i: '📖', fn: tLog }, { id: 'plan', l: 'Planung', i: '🧭', fn: tPlan }, { id: 'wx', l: 'Wetter', i: '🌤️', fn: tWx }, { id: 'anker', l: 'Anker', i: '⚓', fn: tAnker },
+  { id: 'crew', l: 'Crew', i: '👥', fn: tCrew }, { id: 'orte', l: 'Orte', i: '📍', fn: tOrte },
+  { id: 'kasse', l: 'Kasse', i: '💶', fn: tKasse }, { id: 'check', l: 'Listen', i: '✅', fn: tCheck }
 ];
 function detailParts(e) {
   const p = [];
@@ -306,12 +307,12 @@ function detailParts(e) {
 function tLog() {
   const st = stats();
   let h = `<div class="card"><div class="stats">
-    <div><b>${f1(st.nm)}</b><span>sm ${st.fromTrack ? '(Track)' : '(Luftlinie)'}</span></div>
+    <div><b>${f1(st.nm)}</b><span>sm ${st.fromTrack ? '· Track' : '· Luftl.'}</span></div>
     <div><b>${f1(st.mot)}${st.running ? ' ▸' : ''}</b><span>Motor-Std.${st.running ? ' (läuft)' : ''}</span></div>
     <div><b>${f1(st.fuel)}</b><span>l getankt</span></div>
     <div><b>${st.n}</b><span>Einträge</span></div></div>
     ${st.fuel > 0 && st.mot > 0 ? `<div class="hint" style="margin-top:8px">Näherung: ${f1(st.fuel / st.mot)} l pro Motorstunde (getankte Menge ÷ Motorstunden).</div>` : ''}</div>`;
-  h += `<div class="card"><h2>Schnelleintrag</h2><div class="quick">${QUICK.map(k => `<button data-a="quick" data-id="${k}"><i>${TYPES[k].i}</i>${TYPES[k].l}</button>`).join('')}</div>
+  h += `<div class="card"><h2>Schnelleintrag</h2><div class="quick">${QUICK.map(k => `<button data-a="quick" data-id="${k}"><i>${TYPES[k].i}</i>${TYPES[k].l.split(' /')[0]}</button>`).join('')}</div>
     <div class="row" style="margin-top:10px"><button class="btn pri" data-a="new-entry">+ Eintrag mit Details</button><button class="btn" data-a="export">Exportieren</button><button class="btn" data-a="report">Bericht (PDF)</button></div>
     <div class="hint" style="margin-top:8px">Position, Kurs und Fahrt kommen automatisch vom GPS, wenn es läuft (Karte → „📡 GPS“).</div></div>`;
   const es = [...S.entries].sort((a, b) => b.ts - a.ts);
@@ -1001,8 +1002,8 @@ document.addEventListener('input', ev => {
   if (t.dataset && t.dataset.filter) { ui.orteFilter = t.value; render(); }
 });
 $('#ov').addEventListener('click', ev => { if (ev.target.id === 'ov' && !$('#ov').dataset.locked) closeModal(); });
-$('#tabs').innerHTML = TABS.map(t => `<button data-id="${t.id}">${esc(t.l)}</button>`).join('');
-$('#tabs').addEventListener('click', ev => { const b = ev.target.closest('button'); if (!b) return; ui.tab = b.dataset.id; render(); $('#view').scrollTop = 0; });
+$('#tabs').innerHTML = TABS.map(t => `<button data-id="${t.id}"><i>${t.i}</i><span>${esc(t.l)}</span></button>`).join('');
+$('#tabs').addEventListener('click', ev => { const b = ev.target.closest('button'); if (!b) return; ui.tab = b.dataset.id; render(); $('#view').scrollTop = 0; b.scrollIntoView({ inline: 'center', block: 'nearest' }); });
 window.addEventListener('online', renderHead); window.addEventListener('offline', renderHead);
 window.addEventListener('pagehide', flushTrack);
 
