@@ -390,7 +390,7 @@ function tOrte() {
   const l = [...S.ports].filter(p => !f || [p.name, p.region, p.note, p.typ].join(' ').toLowerCase().includes(f)).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   let h = `<div class="card"><div class="row sb"><h2>Orte (${S.ports.length})</h2><button class="btn sm pri" data-a="port-add">+ Neu</button></div>
    <input id="f_port" placeholder="Suchen: Name, Insel, Notiz …" data-filter="1">
-   <div class="row" style="margin:8px 0 2px">${SEED.some(s => !S.ports.some(p => p.id === seedId(s))) ? '<button class="btn sm" data-a="seed-load">Vorlage Dodekanes laden</button>' : ''}${S.ports.some(p => p.kw && p.lat == null) ? '<button class="btn sm" data-a="seed-pos">Positionen ergänzen</button>' : ''}</div>
+   <div class="row" style="margin:8px 0 2px">${SEED.some(s => { const p = S.ports.find(q => q.id === seedId(s)); return !p || (p.lat == null && s[6]); }) ? '<button class="btn sm" data-a="seed-load">Vorlage Dodekanes laden</button>' : ''}${S.ports.some(p => p.kw && p.lat == null) ? '<button class="btn sm" data-a="seed-pos">Positionen ergänzen</button>' : ''}</div>
    <div class="hint" style="margin-top:6px">Eure eigene Törn-Datenbank mit Notizen. Häfen aus OpenStreetMap findest du auf der Karte und kannst sie dort per Tipp hierher übernehmen.</div></div>`;
   if (!l.length) return h + `<div class="empty">${S.ports.length ? 'Keine Treffer.' : 'Noch keine Orte.'}</div>`;
   h += '<div class="card">';
@@ -858,36 +858,47 @@ function openReport() {
 }
 
 /* ---------- Vorlage Dodekanes ---------- */
-// [Name, Insel, Art, Suchbegriffe (|), Bereich [S, N, W, O], Hinweis] – nur Orientierung, alles vor Ort prüfen
+// [Name, Insel, Art, Suchbegriffe (|), Bereich [S, N, W, O], Hinweis, Position [lat, lon] | null, Meltemi-Schutz]
+// Positionen und Schutz-Angaben nach Nutzerangaben im CruisersWiki (cruiserswiki.org), teils Jahre alt – nur Orientierung, nicht zur Navigation.
 const SEED = [
-  ['Kos (Stadt)', 'Kos', 'Hafen / Marina', 'kos marina|kos', [36.86, 36.94, 27.2, 27.35], 'Hauptort mit Stadthafen und Marina; häufig zum Ein- und Ausklarieren genutzt (aktuelle Regeln prüfen).'],
-  ['Kardamena', 'Kos', 'Hafen / Marina', 'kardamena', [36.72, 36.80, 27.10, 27.20], 'Kleiner Hafen an der Südküste von Kos.'],
-  ['Kefalos / Kamari-Bucht', 'Kos', 'Ankerbucht', 'kefalos|kamari', [36.70, 36.82, 26.95, 27.12], 'Große Bucht im Südwesten von Kos.'],
-  ['Mastichari', 'Kos', 'Hafen / Marina', 'mastichari', [36.82, 36.90, 26.98, 27.10], 'Fähr- und Fischerhafen an der Nordküste von Kos.'],
-  ['Pserimos', 'Pserimos', 'Ankerbucht', 'pserimos', [36.90, 37.00, 27.08, 27.20], 'Kleine Insel zwischen Kos und Kalymnos, Tavernen, viele Tagesausflügler.'],
-  ['Pothia', 'Kalymnos', 'Hafen / Marina', 'pothia', [36.90, 37.02, 26.92, 27.05], 'Hauptort und Haupthafen von Kalymnos.'],
-  ['Vathy (Rina)', 'Kalymnos', 'Ankerbucht', 'vathy|rina', [36.95, 37.08, 26.90, 27.06], 'Enger Fjord an der Ostseite von Kalymnos.'],
-  ['Telendos', 'Telendos', 'Hafen / Marina', 'telendos', [36.95, 37.06, 26.85, 26.96], 'Autofreie Insel direkt vor der Westküste von Kalymnos.'],
-  ['Lakki', 'Leros', 'Hafen / Marina', 'lakki|lago', [37.08, 37.20, 26.78, 26.90], 'Große Bucht mit Fährhafen.'],
-  ['Agia Marina', 'Leros', 'Hafen / Marina', 'agia marina|ag. marina|agia marinas', [37.10, 37.20, 26.82, 26.92], 'Kleiner Hafen und Ort an der Ostseite von Leros.'],
-  ['Pandeli', 'Leros', 'Ankerbucht', 'pandeli', [37.10, 37.20, 26.80, 26.90], 'Kleiner Ort mit Bucht unterhalb der Burg.'],
-  ['Alinda', 'Leros', 'Ankerbucht', 'alinda', [37.10, 37.22, 26.80, 26.92], 'Lange Bucht mit Strand an der Ostseite von Leros.'],
-  ['Xirokambos', 'Leros', 'Ankerbucht', 'xirokambos|xerokampos|xirokampos', [37.05, 37.15, 26.80, 26.90], 'Bucht im Süden von Leros.'],
-  ['Lipsi (Hafen)', 'Lipsi', 'Hafen / Marina', 'lipsi|leipsoi|lipsoi', [37.25, 37.35, 26.70, 26.82], 'Hauptort und Hafen der Insel Lipsi.'],
-  ['Platys Gialos', 'Lipsi', 'Ankerbucht', 'platys gialos|platis gialos', [37.25, 37.35, 26.70, 26.82], 'Sandbucht auf Lipsi.'],
-  ['Katsadia', 'Lipsi', 'Ankerbucht', 'katsadia', [37.25, 37.35, 26.70, 26.82], 'Bucht auf Lipsi, beliebter Ankerplatz.'],
-  ['Skala', 'Patmos', 'Hafen / Marina', 'skala', [37.26, 37.40, 26.48, 26.62], 'Haupthafen von Patmos (Fähren und Yachten).'],
-  ['Grikos', 'Patmos', 'Ankerbucht', 'grikos', [37.26, 37.40, 26.48, 26.62], 'Bucht mit Ort und Tavernen auf Patmos.'],
-  ['Arki', 'Arki', 'Hafen / Marina', 'arki|arkoi', [37.32, 37.44, 26.66, 26.80], 'Kleine Insel nordöstlich von Patmos; kleiner Hafen, Ankerbuchten in der Umgebung.'],
-  ['Marathi', 'Marathi', 'Ankerbucht', 'marathi', [37.30, 37.40, 26.66, 26.80], 'Kleine Insel zwischen Arki und Lipsi.'],
-  ['Agathonisi', 'Agathonisi', 'Hafen / Marina', 'agathonisi|agios georgios', [37.40, 37.52, 26.90, 27.05], 'Kleiner Hafen der nördlichsten Insel der Gruppe.'],
-  ['Farmakonisi', 'Farmakonisi', 'Ankerbucht', 'farmakonisi|pharmakonisi', [37.22, 37.34, 26.92, 27.05], 'Kleine, militärisch genutzte Insel – Zutritt und Ankern vorab klären.']
+  ['Kos Marina', 'Kos', 'Hafen / Marina', 'kos marina', [36.86, 36.94, 27.2, 27.35], 'Marina am Stadtrand von Kos, UKW 77. Laut CruisersWiki Port of Entry (aktuelle Regeln prüfen).', [36.8933, 27.2983], 'unbekannt'],
+  ['Kos Stadthafen', 'Kos', 'Stadtkai', 'kos', [36.86, 36.94, 27.2, 27.35], 'Hafen im Ortszentrum von Kos.', [36.8958, 27.2882], 'unbekannt'],
+  ['Kardamena', 'Kos', 'Hafen / Marina', 'kardamena', [36.72, 36.80, 27.10, 27.20], 'Kleiner Hafen an der Südküste von Kos.', [36.7833, 27.1467], 'unbekannt'],
+  ['Kamares-Bucht (Kefalos)', 'Kos', 'Ankerbucht', 'kamares|kefalos|kamari', [36.70, 36.82, 26.95, 27.12], 'Große Bucht im Südwesten von Kos.', [36.7367, 26.9728], 'unbekannt'],
+  ['Mastichari', 'Kos', 'Hafen / Marina', 'mastichari', [36.82, 36.90, 26.98, 27.10], 'Fähr- und Fischerhafen an der Nordküste von Kos.', null, 'unbekannt'],
+  ['Pserimos', 'Pserimos', 'Ankerbucht', 'pserimos', [36.90, 37.00, 27.08, 27.20], 'Kleine Insel zwischen Kos und Kalymnos, Tavernen, viele Tagesausflügler.', null, 'unbekannt'],
+  ['Pothia', 'Kalymnos', 'Hafen / Marina', 'pothia', [36.90, 37.02, 26.92, 27.05], 'Hauptort und Haupthafen von Kalymnos; laut CruisersWiki Port of Entry, mit Wasser, Strom, Diesel und Werkstätten.', [36.9483, 26.9933], 'gut'],
+  ['Vathy (Rina)', 'Kalymnos', 'Ankerbucht', 'vathy|vathis|rina', [36.95, 37.08, 26.90, 27.06], 'Tiefer Fjord an der Ostseite von Kalymnos; Fallböen von den Hügeln möglich.', [36.9740, 27.0293], 'gut'],
+  ['Myrties', 'Kalymnos', 'Hafen / Marina', 'myrties|myrtia', [36.95, 37.06, 26.88, 26.98], 'Kleiner Hafen gegenüber von Telendos, Tavernen.', [36.9888, 26.9297], 'mittel'],
+  ['Telendos', 'Telendos', 'Ankerbucht', 'telendos', [36.95, 37.06, 26.85, 26.96], 'Autofreie Insel vor der Westküste von Kalymnos; Ankergrund laut Wiki schlecht (alte Mooringblöcke).', [36.9983, 26.9233], 'mittel'],
+  ['Emporios', 'Kalymnos', 'Ankerbucht', 'emporios|emborios', [37.00, 37.10, 26.88, 26.98], 'Bucht im Nordwesten von Kalymnos; Bojen von Restaurants, Ankergrund unsicher.', [37.045, 26.9283], 'gut'],
+  ['Lakki', 'Leros', 'Hafen / Marina', 'lakki|lago', [37.08, 37.20, 26.78, 26.90], 'Großer, rundum geschützter Hafen mit Marinas; laut CruisersWiki Port of Entry (seit 2014). Bei starkem Meltemi Fallböen in der Einfahrt.', [37.1267, 26.8527], 'gut'],
+  ['Pandeli', 'Leros', 'Ankerbucht', 'pandeli|panteli', [37.10, 37.20, 26.80, 26.90], 'Kleiner Ort, Hafen meist mit Fischerbooten; Yachten ankern oder liegen mit Heckanker davor.', [37.1497, 26.8628], 'unbekannt'],
+  ['Agia Marina', 'Leros', 'Hafen / Marina', 'agia marina|ag. marina|agia marinas', [37.10, 37.20, 26.82, 26.92], 'Kleiner Hafen und Ort an der Ostseite von Leros.', null, 'unbekannt'],
+  ['Alinda', 'Leros', 'Ankerbucht', 'alinda|alindas', [37.10, 37.22, 26.80, 26.92], 'Lange Bucht mit Strand; Böen bis 6–7 Bft möglich, Tavernen am Ufer.', [37.1667, 26.84], 'mittel'],
+  ['Xirokambos', 'Leros', 'Ankerbucht', 'xirokambos|xerokampos|xirokampos|xerocambos', [37.05, 37.15, 26.80, 26.90], 'Bucht im Süden von Leros, nach Süden offen; Tavernen mit Bojen.', [37.1072, 26.8722], 'gut'],
+  ['Partheni', 'Leros', 'Ankerbucht', 'partheni', [37.12, 37.25, 26.75, 26.88], 'Große, fast geschlossene Bucht im Norden von Leros, wenig Infrastruktur.', [37.1898, 26.801], 'gut'],
+  ['Lipsi (Hafen)', 'Lipsi', 'Hafen / Marina', 'lipsi|leipsoi|lipsoi', [37.25, 37.35, 26.70, 26.82], 'Hauptort und Hafen von Lipsi; geschützt, aber böig im Meltemi. Wasser und Strom am Kai.', [37.295, 26.7583], 'gut'],
+  ['Katsadia', 'Lipsi', 'Ankerbucht', 'katsadia', [37.25, 37.35, 26.70, 26.82], 'Bucht im Süden von Lipsi (zusammen mit Papandria), Sandgrund.', [37.2817, 26.7717], 'gut'],
+  ['Platys Gialos', 'Lipsi', 'Ankerbucht', 'platys gialos|platis gialos|platis yialos', [37.25, 37.35, 26.70, 26.82], 'Sandbucht im Norden von Lipsi; geschützt vor Süd und NW, offen nach NO.', [37.3133, 26.7417], 'mittel'],
+  ['Skala', 'Patmos', 'Hafen / Marina', 'skala', [37.26, 37.40, 26.48, 26.62], 'Haupthafen von Patmos; laut CruisersWiki Port of Entry.', [37.326, 26.5457], 'unbekannt'],
+  ['Grikos', 'Patmos', 'Ankerbucht', 'grikos', [37.26, 37.40, 26.48, 26.62], 'Bucht etwa 3 sm südlich von Skala.', null, 'unbekannt'],
+  ['Arki (Hafen)', 'Arki', 'Hafen / Marina', 'arki|arkoi', [37.32, 37.44, 26.66, 26.80], 'Kleiner Hafen der Insel Arki.', [37.3783, 26.735], 'unbekannt'],
+  ['Glipapas (Arki)', 'Arki', 'Ankerbucht', 'glipapas', [37.32, 37.44, 26.66, 26.80], 'Ankerbucht südlich des Hafens von Arki.', [37.374, 26.7409], 'unbekannt'],
+  ['Marathi', 'Marathi', 'Muring / Boje', 'marathi', [37.30, 37.40, 26.66, 26.80], 'Kleine Insel südlich von Arki, Bojen vor der Insel; nachmittags viele Ausflugsboote.', [37.3668, 26.7269], 'unbekannt'],
+  ['Agathonisi (Port San Giorgio)', 'Agathonisi', 'Hafen / Marina', 'agathonisi|agios georgios', [37.40, 37.52, 26.90, 27.05], 'Hafen der nördlichsten Insel der Gruppe.', [37.4567, 26.9667], 'unbekannt'],
+  ['Farmakonisi', 'Farmakonisi', 'Ankerbucht', 'farmakonisi|pharmakonisi', [37.22, 37.34, 26.92, 27.05], 'Kleine, militärisch genutzte Insel – Zutritt und Ankern vorab klären.', null, 'unbekannt']
 ];
 const seedId = s => 'seed-' + s[0].toLowerCase().replace(/[^a-z0-9]+/g, '-');
 async function seedLoad() {
   let n = 0;
-  SEED.forEach(s => { const id = seedId(s); if (S.ports.some(p => p.id === id)) return; n++; store.put('ports', { id, name: s[0], region: s[1], typ: s[2], schutz: 'unbekannt', preis: null, rating: 0, strom: false, wasser: false, note: 'Vorlage, ungeprüft: ' + s[5], lat: null, lon: null, osm: '', kw: s[3], box: s[4] }); });
-  toast(n ? n + ' Orte angelegt. Als Nächstes „Positionen ergänzen“.' : 'Vorlage ist schon geladen.');
+  SEED.forEach(s => {
+    const id = seedId(s), have = S.ports.find(p => p.id === id), pos = s[6];
+    if (have) { if (have.lat == null && pos) { n++; store.put('ports', Object.assign({}, have, { lat: pos[0], lon: pos[1], schutz: s[7] })); } return; }
+    n++;
+    store.put('ports', { id, name: s[0], region: s[1], typ: s[2], schutz: s[7], preis: null, rating: 0, strom: false, wasser: false, note: 'Vorlage, ungeprüft: ' + s[5] + (pos ? ' Position und Schutz nach CruisersWiki-Nutzerangaben, nicht zur Navigation.' : ''), lat: pos ? pos[0] : null, lon: pos ? pos[1] : null, osm: '', kw: pos ? '' : s[3], box: s[4] });
+  });
+  toast(n ? n + ' Orte angelegt/ergänzt.' + (SEED.some(s => !s[6]) ? ' Für den Rest „Positionen ergänzen“ (OSM).' : '') : 'Vorlage ist schon geladen.');
 }
 function seedPos() {
   if (!osmItems.length) { toast('Erst Hafendaten laden (Karte → ⟳ Häfen, Internet nötig).'); return; }
