@@ -1,5 +1,5 @@
 /* Service Worker: App offline verfügbar machen und angesehene Kartenkacheln merken. */
-const VER = 'v1';
+const VER = 'v2';
 const SHELL = 'shell-' + VER;
 const TILES = 'tiles-v1';
 const MAX_TILES = 5000;

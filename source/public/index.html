@@ -31,6 +31,7 @@
       <label class="tg"><input type="checkbox" data-layer="sea" checked> Seezeichen</label>
       <label class="tg"><input type="checkbox" data-layer="osm" checked> Häfen (OSM)</label>
       <label class="tg"><input type="checkbox" data-layer="ports" checked> Orte</label>
+      <label class="tg"><input type="checkbox" data-layer="plan" checked> Planung</label>
       <label class="tg"><input type="checkbox" data-layer="entries" checked> Einträge</label>
       <label class="tg"><input type="checkbox" data-layer="tracks" checked> Tracks</label>
     </div>
@@ -47,6 +48,8 @@
   </div>
 </div>
 <div id="alarm" hidden><span id="alarm_msg"></span><button data-a="alarm-silence">Stumm</button></div>
+<div id="remind" hidden><span id="remind_msg">📍 Zeit für einen Logbucheintrag (Position, Wind, Kurs)</span><span><button data-a="remind-ok">Eintrag</button> <button data-a="remind-later">Später</button></span></div>
+<div id="report" hidden><div class="rp-bar noprint"><button class="btn" data-a="report-close">← Zurück</button><button class="btn pri" data-a="report-print">PDF speichern / Drucken</button><span class="hint">Im Druckdialog „Als PDF speichern“ wählen.</span></div><div id="report_body"></div></div>
 <div id="toast"></div>
 <script src="config.js"></script>
 <script src="app.js"></script>

@@ -4,6 +4,8 @@ import './style.css';
 import { $, esc, num, uid, toInput, fromInput, fmtT, fmtDay, fmtDS, dayKey, eur, f1, parsePos, fmtPos, dist, bearing } from './util.js';
 import { sha256hex, cloudConfigured, createCloudStore, createLocalStore } from './store.js';
 import { KINDS, fetchOsm, describeTags, cacheGet, cacheSet } from './osm.js';
+import { getWx, at as wxAt, analyze as wxAnalyze, bft as wxBft, compass as wxCompass } from './wx.js';
+import { routeSvg } from './report.js';
 
 const CFG = window.TOERN_CONFIG || {};
 const BBOX = CFG.bbox || [36.70, 26.45, 37.50, 27.45];
@@ -16,9 +18,9 @@ const TYPES = {
   ablegen: { i: '⛵', l: 'Abgelegt' }, segel: { i: '🌬️', l: 'Segel gesetzt' }, reff: { i: '🪢', l: 'Gerefft' },
   motor_an: { i: '⚙️', l: 'Motor an' }, motor_aus: { i: '⏹️', l: 'Motor aus' }, anker: { i: '⚓', l: 'Geankert' },
   hafen: { i: '🏝️', l: 'Festgemacht' }, tanken: { i: '⛽', l: 'Getankt' }, wasser: { i: '💧', l: 'Wasser' },
-  wache: { i: '🔔', l: 'Wachwechsel' }, wetter: { i: '🌤️', l: 'Wetter' }, vorfall: { i: '⚠️', l: 'Vorfall / Schaden' }, notiz: { i: '📝', l: 'Notiz' }
+  wache: { i: '🔔', l: 'Wachwechsel' }, wetter: { i: '🌤️', l: 'Wetter' }, position: { i: '📍', l: 'Positionsmeldung' }, vorfall: { i: '⚠️', l: 'Vorfall / Schaden' }, notiz: { i: '📝', l: 'Notiz' }
 };
-const QUICK = ['ablegen', 'segel', 'reff', 'motor_an', 'motor_aus', 'anker', 'hafen', 'tanken', 'wasser', 'wache', 'wetter', 'vorfall'];
+const QUICK = ['ablegen', 'segel', 'reff', 'motor_an', 'motor_aus', 'anker', 'hafen', 'tanken', 'wasser', 'wache', 'wetter', 'position', 'vorfall'];
 const CATS = ['Hafen / Marina', 'Diesel', 'Wasser / Strom', 'Verpflegung', 'Restaurant', 'Sonstiges'];
 const DEFAULTS = {
   papiere: ['Skipper-Befähigungsnachweis (z. B. SBF See / SKS / ICC)', 'Funkzeugnis (z. B. SRC)', 'Charter-Vertrag und Übergabe-Unterlagen', 'Versicherungsnachweis', 'Crewliste mit Ausweisdaten', 'Personalausweise / Reisepässe aller Crewmitglieder', 'Transit Log / Hafenpapiere (über Charterbasis klären)', 'Cruising-Abgabe (TEPAI) – über Charterbasis klären'],
@@ -29,8 +31,8 @@ const LISTS = [['papiere', 'Papiere und Unterlagen'], ['uebergabe', 'Übernahme-
 const TRACK_COLORS = ['#0b6e8a', '#d9822b', '#8e44ad', '#2e8b57', '#c0392b', '#1f78d1'];
 
 /* ---------- Zustand ---------- */
-const S = { entries: [], expenses: [], ports: [], crew: [], checks: [], tracks: [], meta: [] };
-const ui = { tab: 'karte', st: null, layers: { sea: true, osm: true, ports: true, entries: true, tracks: true } };
+const S = { entries: [], expenses: [], ports: [], crew: [], checks: [], tracks: [], meta: [], legs: [] };
+const ui = { tab: 'karte', st: null, layers: { sea: true, osm: true, ports: true, entries: true, tracks: true, plan: true } };
 let store = null, prefs = {}, osmItems = [], osmTs = 0;
 const PK = 'toern.prefs.v1';
 const loadPrefs = () => { try { return JSON.parse(localStorage.getItem(PK) || '{}'); } catch (e) { return {}; } };
@@ -43,11 +45,7 @@ const norm = c => String(c || '').toLowerCase().replace(/[\s\-_]/g, '');
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2800); }
 
 /* ---------- Auswertung ---------- */
-function trackNm() {
-  let nm = 0;
-  S.tracks.forEach(t => { const p = [...(t.pts || [])].sort((a, b) => a.t - b.t); for (let i = 1; i < p.length; i++) nm += dist({ lat: p[i - 1].la, lon: p[i - 1].lo }, { lat: p[i].la, lon: p[i].lo }); });
-  return nm;
-}
+function trackNm() { return Object.values(bestTracks()).reduce((a, b) => a + b.nm, 0); }
 function stats() {
   const es = [...S.entries].sort((a, b) => a.ts - b.ts);
   let nmE = 0, prev = null, mot = 0, start = null, fuel = 0;
@@ -95,7 +93,7 @@ function onPos(p) {
   const sog = c.speed != null && !isNaN(c.speed) ? c.speed * 1.943844 : null;
   gps.fix = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, sog, cog: c.heading != null && !isNaN(c.heading) && sog != null && sog > 0.8 ? c.heading : null, ts: p.timestamp || Date.now() };
   gps.err = '';
-  renderMe(); trackOnFix(); anchorOnFix(); updateGpsUi();
+  renderMe(); trackOnFix(); anchorOnFix(); updateGpsUi(); planLive();
   if (gps.follow && map) map.setView([gps.fix.lat, gps.fix.lon], Math.max(map.getZoom(), 13), { animate: false });
 }
 const gpsFresh = () => gps.fix && Date.now() - gps.fix.ts < 60000 ? gps.fix : null;
@@ -199,7 +197,7 @@ function initMap() {
   map = L.map('map', { preferCanvas: true, zoomControl: true }).setView(v ? [v.lat, v.lon] : [37.0, 26.95], v ? v.z : 9);
   baseL = L.tileLayer(OSM_URL, { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>-Mitwirkende' }).addTo(map);
   seaL = L.tileLayer(SEA_URL, { maxZoom: 18, attribution: 'Seezeichen © <a href="https://www.openseamap.org" target="_blank" rel="noopener">OpenSeaMap</a>' });
-  ['osm', 'ports', 'entries', 'tracks', 'me', 'anchor'].forEach(k => LG[k] = L.layerGroup().addTo(map));
+  ['osm', 'ports', 'plan', 'entries', 'tracks', 'me', 'anchor'].forEach(k => LG[k] = L.layerGroup().addTo(map));
   map.on('moveend', () => { const c = map.getCenter(); try { localStorage.setItem('toern.view', JSON.stringify({ lat: c.lat, lon: c.lng, z: map.getZoom() })); } catch (e) { /* ignorieren */ } });
   map.on('zoomend', renderOsm);
   map.on('dragstart', () => { if (gps.follow) { gps.follow = false; updateGpsUi(); } });
@@ -208,7 +206,7 @@ function initMap() {
 function applyToggles() {
   if (!map) return;
   const on = (l, f) => { if (f && !map.hasLayer(l)) l.addTo(map); if (!f && map.hasLayer(l)) map.removeLayer(l); };
-  on(seaL, ui.layers.sea); on(LG.osm, ui.layers.osm); on(LG.ports, ui.layers.ports); on(LG.entries, ui.layers.entries); on(LG.tracks, ui.layers.tracks);
+  on(seaL, ui.layers.sea); on(LG.osm, ui.layers.osm); on(LG.ports, ui.layers.ports); on(LG.entries, ui.layers.entries); on(LG.tracks, ui.layers.tracks); on(LG.plan, ui.layers.plan);
 }
 const me = () => gps.fix ? { lat: gps.fix.lat, lon: gps.fix.lon } : null;
 function reach(lat, lon) {
@@ -272,7 +270,7 @@ function renderAnchorLayer() {
   L.circle([anc.lat, anc.lon], { radius: anc.radius, color: '#d9822b', weight: 2, fillOpacity: 0.08 }).addTo(LG.anchor);
   L.circleMarker([anc.lat, anc.lon], { radius: 6, color: '#fff', weight: 2, fillColor: '#d9822b', fillOpacity: 1 }).bindTooltip('⚓ Ankerpunkt').addTo(LG.anchor);
 }
-function renderAllMapLayers() { renderOsm(); renderPorts(); renderEntryMarkers(); renderTracks(); renderMe(); renderAnchorLayer(); }
+function renderAllMapLayers() { renderOsm(); renderPorts(); renderPlan(); renderEntryMarkers(); renderTracks(); renderMe(); renderAnchorLayer(); }
 
 async function loadOsm(force) {
   const c = await cacheGet('osm');
@@ -288,7 +286,7 @@ async function loadOsm(force) {
 
 /* ---------- Tabs ---------- */
 const TABS = [
-  { id: 'karte', l: 'Karte' }, { id: 'log', l: 'Logbuch', fn: tLog }, { id: 'anker', l: 'Anker', fn: tAnker },
+  { id: 'karte', l: 'Karte' }, { id: 'log', l: 'Logbuch', fn: tLog }, { id: 'plan', l: 'Planung', fn: tPlan }, { id: 'wx', l: 'Wetter', fn: tWx }, { id: 'anker', l: 'Anker', fn: tAnker },
   { id: 'crew', l: 'Crew & Wache', fn: tCrew }, { id: 'orte', l: 'Orte', fn: tOrte },
   { id: 'kasse', l: 'Bordkasse', fn: tKasse }, { id: 'check', l: 'Checklisten', fn: tCheck }
 ];
@@ -314,7 +312,7 @@ function tLog() {
     <div><b>${st.n}</b><span>Einträge</span></div></div>
     ${st.fuel > 0 && st.mot > 0 ? `<div class="hint" style="margin-top:8px">Näherung: ${f1(st.fuel / st.mot)} l pro Motorstunde (getankte Menge ÷ Motorstunden).</div>` : ''}</div>`;
   h += `<div class="card"><h2>Schnelleintrag</h2><div class="quick">${QUICK.map(k => `<button data-a="quick" data-id="${k}"><i>${TYPES[k].i}</i>${TYPES[k].l}</button>`).join('')}</div>
-    <div class="row" style="margin-top:10px"><button class="btn pri" data-a="new-entry">+ Eintrag mit Details</button><button class="btn" data-a="export">Exportieren</button></div>
+    <div class="row" style="margin-top:10px"><button class="btn pri" data-a="new-entry">+ Eintrag mit Details</button><button class="btn" data-a="export">Exportieren</button><button class="btn" data-a="report">Bericht (PDF)</button></div>
     <div class="hint" style="margin-top:8px">Position, Kurs und Fahrt kommen automatisch vom GPS, wenn es läuft (Karte → „📡 GPS“).</div></div>`;
   const es = [...S.entries].sort((a, b) => b.ts - a.ts);
   if (!es.length) return h + `<div class="empty">Noch keine Einträge. Tippe oben auf eine Schaltfläche, um den ersten Logbucheintrag zu machen.</div>`;
@@ -392,6 +390,7 @@ function tOrte() {
   const l = [...S.ports].filter(p => !f || [p.name, p.region, p.note, p.typ].join(' ').toLowerCase().includes(f)).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   let h = `<div class="card"><div class="row sb"><h2>Orte (${S.ports.length})</h2><button class="btn sm pri" data-a="port-add">+ Neu</button></div>
    <input id="f_port" placeholder="Suchen: Name, Insel, Notiz …" data-filter="1">
+   <div class="row" style="margin:8px 0 2px">${SEED.some(s => !S.ports.some(p => p.id === seedId(s))) ? '<button class="btn sm" data-a="seed-load">Vorlage Dodekanes laden</button>' : ''}${S.ports.some(p => p.kw && p.lat == null) ? '<button class="btn sm" data-a="seed-pos">Positionen ergänzen</button>' : ''}</div>
    <div class="hint" style="margin-top:6px">Eure eigene Törn-Datenbank mit Notizen. Häfen aus OpenStreetMap findest du auf der Karte und kannst sie dort per Tipp hierher übernehmen.</div></div>`;
   if (!l.length) return h + `<div class="empty">${S.ports.length ? 'Keine Treffer.' : 'Noch keine Orte.'}</div>`;
   h += '<div class="card">';
@@ -477,10 +476,11 @@ function render() {
   const ae = document.activeElement, aid = ae && v.contains(ae) && ae.id ? ae.id : null, sel = aid && ae.selectionStart != null ? [ae.selectionStart, ae.selectionEnd] : null;
   const top = v.scrollTop;
   const tab = TABS.find(t => t.id === ui.tab);
+  if (ui.tab === 'wx') wxEnsure();
   v.innerHTML = '<div class="wrap">' + tab.fn() + '</div>';
   Object.keys(keep).forEach(k => { const el = document.getElementById(k); if (el && v.contains(el)) el.value = keep[k]; });
   if (aid) { const el = document.getElementById(aid); if (el) { el.focus(); if (sel) try { el.setSelectionRange(sel[0], sel[1]); } catch (e) { /* ignorieren */ } } }
-  v.scrollTop = top; calc(); ancLive();
+  v.scrollTop = top; calc(); ancLive(); planLive();
 }
 let rq = 0; const scheduleRender = () => { if (rq) return; rq = requestAnimationFrame(() => { rq = 0; render(); }); };
 
@@ -513,7 +513,7 @@ function openSetup(first) {
     if (!name) return merr('Bitte deinen Namen eintragen.');
     if (CLOUD && norm(code).length < 10) return merr('Der Crew-Code braucht mindestens 10 Zeichen. Tipp: „Zufälligen Code erzeugen“.');
     const changed = norm(code) !== norm(prefs.code);
-    prefs = { code, name, device: prefs.device || uid() }; savePrefs(prefs);
+    prefs = Object.assign({}, prefs, { code, name, device: prefs.device || uid() }); savePrefs(prefs);
     if (!first && !changed) { renderHead(); return; }
     if (first) { closeModal(); await startApp(); return false; }
     location.reload(); return false;
@@ -637,9 +637,270 @@ function openSettings() {
   openModal('Einstellungen', `<div class="row sb"><span class="hint">Name</span><span>${esc(prefs.name)}</span></div>
   <div class="row sb"><span class="hint">Modus</span><span>${CLOUD ? 'Cloud (Firebase)' : 'nur lokal'}</span></div>
   ${osmTs ? `<div class="row sb"><span class="hint">Hafendaten</span><span>${esc(fmtDS(osmTs))} · ${osmItems.length} Orte</span></div>` : ''}
-  <div class="row" style="margin-top:12px"><button class="btn" data-a="set-name">Name / Crew-Code ändern</button></div>
+  <div class="row" style="margin-top:12px"><button class="btn" data-a="set-name">Name / Crew-Code ändern</button><button class="btn" data-a="report">Törnbericht (PDF)</button></div>
+  <h3 style="margin:16px 0 0;font-size:13px;color:var(--mut)">AUTO-EINTRAG (nur dieses Gerät)</h3>
+  <div class="two"><label>Intervall<select id="au_min">${AUTO_MINS.map(m => `<option value="${m}" ${m === autoMin() ? 'selected' : ''}>${m ? 'alle ' + (m < 60 ? m + ' Min.' : m / 60 + ' Std.') : 'aus'}</option>`).join('')}</select></label>
+  <label>Art<select id="au_mode"><option value="remind" ${autoMode() === 'remind' ? 'selected' : ''}>Erinnern</option><option value="auto" ${autoMode() === 'auto' ? 'selected' : ''}>Automatisch speichern</option></select></label></div>
+  <div class="hint">Läuft nur bei geöffneter App und eingeschaltetem GPS, bei Fahrt ab 0,5 kn und nicht bei scharfem Ankeralarm. „Erinnern“ öffnet einen Eintrag mit Position, Kurs, Fahrt und Vorhersage-Wind. „Automatisch“ speichert ihn selbst; pro Intervall entsteht nur ein Eintrag für die ganze Crew.</div>
   <div class="row" style="margin-top:8px"><button class="btn" data-a="osm-reload">Hafendaten neu laden</button><button class="btn" data-a="cache-clear">Karten-Cache leeren</button></div>
   <p class="hint" style="margin-top:12px">Kartendaten © OpenStreetMap-Mitwirkende (ODbL), Seezeichen © OpenSeaMap. Die App ersetzt keine amtlichen Seekarten, kein Hafenhandbuch und keine Ankerwache.</p>`, null);
+}
+
+/* ---------- Auswertung pro Tag ---------- */
+function bestTracks() { // je Tag der Track mit der längsten Strecke (mehrere Handys zeichnen dasselbe Boot auf)
+  const best = {};
+  S.tracks.forEach(t => {
+    const p = [...(t.pts || [])].sort((a, b) => a.t - b.t); let nm = 0;
+    for (let i = 1; i < p.length; i++) nm += dist({ lat: p[i - 1].la, lon: p[i - 1].lo }, { lat: p[i].la, lon: p[i].lo });
+    const d = t.day || dayKey(p.length ? p[0].t : 0);
+    if (!best[d] || nm > best[d].nm) best[d] = { nm, p, d };
+  });
+  return best;
+}
+function dayRows() {
+  const es = [...S.entries].sort((a, b) => a.ts - b.ts), bt = bestTracks(), days = {};
+  const get = k => days[k] || (days[k] = { k, nm: 0, eNm: 0, orte: [], mot: 0, bft: null, n: 0, last: null, tr: false });
+  let mstart = null;
+  es.forEach(e => {
+    const d = get(dayKey(e.ts)); d.n++;
+    if (e.ort && d.orte[d.orte.length - 1] !== e.ort) d.orte.push(e.ort);
+    if (e.bft != null) d.bft = Math.max(d.bft == null ? 0 : d.bft, e.bft);
+    if (e.lat != null && e.lon != null) { if (d.last) d.eNm += dist(d.last, e); d.last = e; }
+    if (e.type === 'motor_an' && mstart == null) mstart = e.ts;
+    if (e.type === 'motor_aus' && mstart != null) { get(dayKey(mstart)).mot += (e.ts - mstart) / 3600000; mstart = null; }
+  });
+  Object.keys(bt).forEach(k => { const d = get(k); d.tr = true; d.nm = bt[k].nm; });
+  return Object.values(days).map(d => Object.assign(d, { nm: d.tr ? d.nm : d.eNm })).sort((a, b) => a.k.localeCompare(b.k));
+}
+
+/* ---------- Planung ---------- */
+const planMeta = () => meta('plan') || {};
+const planSpeed = () => num(planMeta().speed) || 5;
+const hm = h => { const m = Math.round(h * 60); return Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' min'; };
+function resolvePt(txt) {
+  txt = String(txt || '').trim(); if (!txt) return null;
+  const p = parsePos(txt); if (p) return { lat: p.lat, lon: p.lon, name: txt };
+  const q = txt.toLowerCase();
+  const pt = S.ports.find(x => x.lat != null && x.name && x.name.toLowerCase() === q) || S.ports.find(x => x.lat != null && x.name && x.name.toLowerCase().includes(q));
+  if (pt) return { lat: pt.lat, lon: pt.lon, name: pt.name };
+  const o = osmItems.find(x => x.name && x.name.toLowerCase() === q) || osmItems.find(x => x.name && x.name.toLowerCase().includes(q));
+  return o ? { lat: o.lat, lon: o.lon, name: o.name } : null;
+}
+const planLegs = () => [...S.legs].sort((a, b) => (a.day || '').localeCompare(b.day || '') || (a.dep || '').localeCompare(b.dep || '') || (a.ord || 0) - (b.ord || 0));
+function legInfo(l) {
+  const pts = (l.pts || []).map(p => ({ lat: p.la, lon: p.lo, name: p.n || '' }));
+  let nm = 0; for (let i = 1; i < pts.length; i++) nm += dist(pts[i - 1], pts[i]);
+  const sp = num(l.speed) || planSpeed(), h = nm / sp, dep = l.dep && l.day ? new Date(l.day + 'T' + l.dep).getTime() : NaN;
+  return { pts, nm, sp, h, dep: isFinite(dep) ? dep : null, eta: isFinite(dep) ? dep + h * 3600000 : null, ok: pts.length >= 2 };
+}
+function tPlan() {
+  const legs = planLegs(), pm = planMeta(); let tn = 0, th = 0;
+  const infos = legs.map(l => { const i = legInfo(l); if (i.ok) { tn += i.nm; th += i.h; } return i; });
+  let h = `<div class="card"><div class="row sb"><h2>Törnplanung</h2><button class="btn sm pri" data-a="leg-add">+ Etappe</button></div>
+   <div class="stats" style="grid-template-columns:repeat(3,1fr)"><div><b>${legs.length}</b><span>Etappen</span></div><div><b>${f1(tn)}</b><span>sm gesamt</span></div><div><b>${hm(th)}</b><span>Fahrzeit</span></div></div>
+   <label>Reisegeschwindigkeit (kn)<input id="pl_speed" inputmode="decimal" value="${esc(planSpeed())}" data-planspeed="1"></label>
+   <div class="hint" style="margin-top:6px">Die Strecke ist die Luftlinie über deine Wegpunkte, ohne Land, Untiefen, Wind und Strömung. Setze Wegpunkte so, dass die Linie nur über freies Wasser führt, und prüfe sie mit der Seekarte.</div></div>`;
+  const act = legs.find(l => l.id === pm.active);
+  if (act) h += `<div class="card"><h2>🧭 Aktiv: ${esc(act.from)} → ${esc(act.to)}</h2><div id="plan_live" class="out">Warte auf GPS …</div><div class="row" style="margin-top:8px"><button class="btn sm" data-a="leg-stop">Beenden</button></div></div>`;
+  if (!legs.length) return h + `<div class="empty">Noch keine Etappen. Mit „+ Etappe“ planst du Start, Wegpunkte und Ziel. Orte aus eurer Ortsliste oder den OSM-Häfen kannst du direkt per Namen eintragen.</div>`;
+  let day = '';
+  legs.forEach((l, k) => {
+    const i = infos[k];
+    if (l.day !== day) { day = l.day; h += `<div class="day">${esc(l.day ? fmtDay(new Date(l.day + 'T12:00').getTime()) : 'Ohne Datum')}</div>`; }
+    h += `<div class="card"><div class="row sb"><b>${esc(l.from)} → ${esc(l.to)}</b><span class="row"><button class="ibtn" data-a="leg-edit" data-id="${esc(l.id)}" aria-label="Bearbeiten">✎</button><button class="ibtn" data-a="leg-del" data-id="${esc(l.id)}" aria-label="Löschen">🗑</button></span></div>
+     ${i.ok ? `<div class="dt">${f1(i.nm)} sm · ${hm(i.h)} bei ${f1(i.sp)} kn${i.dep ? ' · ab ' + fmtT(i.dep) + ', an ca. ' + fmtT(i.eta) : ''}${i.pts.length > 2 ? ' · ' + (i.pts.length - 2) + ' Wegpunkt(e)' : ''}</div>` : '<div class="hint">Etappe ohne Positionen.</div>'}
+     ${l.note ? `<div class="tx">${esc(l.note)}</div>` : ''}
+     <div class="row" style="margin-top:6px"><button class="btn sm" data-a="leg-map" data-id="${esc(l.id)}">Auf Karte</button><button class="btn sm ${pm.active === l.id ? 'pri' : ''}" data-a="leg-go" data-id="${esc(l.id)}">${pm.active === l.id ? 'Aktiv' : 'Navigieren'}</button></div></div>`;
+  });
+  return h;
+}
+function planLive() {
+  const el = $('#plan_live'); if (!el) return;
+  const l = planLegs().find(x => x.id === planMeta().active); if (!l) return;
+  const i = legInfo(l); if (!i.ok) { el.textContent = 'Etappe ohne Positionen.'; return; }
+  const f = gpsFresh(); if (!f) { el.textContent = 'Warte auf GPS-Fix … (Karte → „📡 GPS“ einschalten)'; return; }
+  if (ui.navFor !== l.id) { ui.navFor = l.id; ui.navIdx = 1; }
+  while (ui.navIdx < i.pts.length - 1 && dist(f, i.pts[ui.navIdx]) < 0.15) ui.navIdx++;
+  const nx = i.pts[ui.navIdx]; let rest = dist(f, nx);
+  for (let k = ui.navIdx + 1; k < i.pts.length; k++) rest += dist(i.pts[k - 1], i.pts[k]);
+  const sp = f.sog != null && f.sog > 1 ? f.sog : i.sp;
+  el.innerHTML = `Nächster Punkt${ui.navIdx < i.pts.length - 1 ? ' (WP ' + ui.navIdx + ')' : ' (Ziel)'}: <b>${esc(nx.name || '')}</b><br><b>${f1(dist(f, nx))} sm</b>, Peilung <b>${Math.round(bearing(f, nx))}°</b><br>Restweg <b>${f1(rest)} sm</b> · Ankunft ca. <b>${fmtT(Date.now() + rest / sp * 3600000)}</b> <span class="hint">(bei ${f1(sp)} kn)</span>`;
+}
+function openLeg(l) {
+  l = l || {};
+  const names = [...new Set(S.ports.filter(p => p.lat != null).map(p => p.name).concat(osmItems.filter(o => o.name).map(o => o.name)))].sort((a, b) => a.localeCompare(b));
+  const lastDay = planLegs().slice(-1)[0];
+  const f = (id, lab, v, ph, list) => `<label>${lab}<input id="${id}" ${list ? 'list="l_pl"' : ''} value="${esc(v)}" placeholder="${esc(ph || '')}"></label>`;
+  openModal(l.id ? 'Etappe bearbeiten' : 'Neue Etappe', `<datalist id="l_pl">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+  <div class="two"><label>Datum<input id="l_day" type="date" value="${esc(l.day || (lastDay && lastDay.day) || dayKey(Date.now()))}"></label><label>Abfahrt (optional)<input id="l_dep" type="time" value="${esc(l.dep || '')}"></label></div>
+  ${f('l_from', 'Von (Name aus Orten/OSM oder Position)', l.from, 'z. B. Pothia', 1)}
+  <label>Wegpunkte (eine Zeile je Punkt: Name oder Position)<textarea id="l_wps" rows="3" placeholder="37°10.0′N 026°50.0′E">${esc(l.wps)}</textarea></label>
+  ${f('l_to', 'Nach', l.to, 'z. B. Lakki', 1)}
+  <div class="two">${f('l_speed', 'Geschwindigkeit (kn, optional)', l.speed, String(planSpeed()))}<span></span></div>
+  <label>Notiz<textarea id="l_note" rows="2" placeholder="Wind, Reffen, Ankunft vor Dunkelheit …">${esc(l.note)}</textarea></label>`, async () => {
+    const from = val('l_from'), to = val('l_to'), wl = val('l_wps').split('\n').map(s => s.trim()).filter(Boolean);
+    if (!from || !to) return merr('Bitte Start und Ziel eintragen.');
+    const names2 = [from, ...wl, to], pts = names2.map(resolvePt), miss = names2.filter((n, i) => !pts[i]);
+    if (miss.length) return merr('Nicht gefunden: ' + miss.join(', ') + '. Bitte eine Position (z. B. 37°17.2′N 026°45.8′E) oder einen Namen aus „Orte“ bzw. den OSM-Häfen (Karte → ⟳ Häfen) verwenden.');
+    await store.put('legs', { id: l.id || uid(), day: val('l_day'), dep: val('l_dep'), from, to, wps: wl.join('\n'), speed: num(val('l_speed')), note: val('l_note'), ord: l.ord || Date.now(), pts: pts.map((p, i) => ({ la: p.lat, lo: p.lon, n: names2[i] })) });
+  });
+}
+function renderPlan() {
+  if (!map || !LG.plan) return; LG.plan.clearLayers();
+  const act = planMeta().active;
+  planLegs().forEach(l => {
+    const i = legInfo(l); if (!i.ok) return; const on = l.id === act;
+    L.polyline(i.pts.map(p => [p.lat, p.lon]), { color: on ? '#d9822b' : '#8e44ad', weight: on ? 4 : 3, dashArray: '8 6', opacity: 0.9 }).bindTooltip(`${l.from} → ${l.to} · ${f1(i.nm)} sm`, { sticky: true }).addTo(LG.plan);
+    i.pts.forEach((p, k) => { if (k > 0 && k < i.pts.length - 1) L.circleMarker([p.lat, p.lon], { radius: 4, color: '#fff', weight: 1.5, fillColor: '#8e44ad', fillOpacity: 1 }).bindTooltip('WP ' + k).addTo(LG.plan); });
+  });
+}
+
+/* ---------- Wetter ---------- */
+function wxPlaces() {
+  const a = []; if (gps.fix) a.push({ id: 'gps', l: '📍 Meine Position', lat: gps.fix.lat, lon: gps.fix.lon });
+  let v = null; try { v = JSON.parse(localStorage.getItem('toern.view') || 'null'); } catch (e) { /* ignorieren */ }
+  a.push({ id: 'map', l: 'Kartenmitte (zuletzt angesehen)', lat: v ? v.lat : 37.0, lon: v ? v.lon : 26.95 });
+  [...S.ports].filter(p => p.lat != null).sort((x, y) => (x.name || '').localeCompare(y.name || '')).forEach(p => a.push({ id: 'p:' + p.id, l: p.name, lat: p.lat, lon: p.lon }));
+  return a;
+}
+function wxEnsure(force) {
+  const pl = wxPlaces(), sel = pl.find(p => p.id === ui.wxSel) || pl[0];
+  if (!force && ui.wx && ui.wx.key === sel.id) return;
+  const mine = ui.wx = { key: sel.id, data: null, err: '', loading: true };
+  getWx(sel.lat, sel.lon, { force }).then(d => { mine.data = d; }).catch(() => { mine.err = 'Keine Wetterdaten abrufbar. Internet prüfen; ohne Internet gibt es nur zuvor geladene Vorhersagen.'; }).finally(() => { mine.loading = false; if (ui.tab === 'wx') scheduleRender(); });
+}
+const bftCls = b => (b <= 4 ? 'ok' : b <= 6 ? 'warn' : 'bad');
+function tWx() {
+  const pl = wxPlaces(), sel = pl.find(p => p.id === ui.wxSel) || pl[0], W = ui.wx && ui.wx.key === sel.id ? ui.wx : null;
+  let h = `<div class="card"><div class="row sb"><h2>Wetter</h2><button class="btn sm pri" data-a="wx-load">Aktualisieren</button></div>
+    <label>Ort<select id="wx_sel" data-wxsel="1">${pl.map(p => `<option value="${esc(p.id)}" ${p.id === sel.id ? 'selected' : ''}>${esc(p.l)}</option>`).join('')}</select></label>`;
+  if (!W || W.loading) return h + '<div class="hint" style="margin-top:8px">Lade Vorhersage …</div></div>';
+  if (W.err) return h + `<div class="out">${esc(W.err)}</div></div>`;
+  const d = W.data, now = Date.now(), nw = wxAt(d, now), an = wxAnalyze(d, now, 48);
+  h += `<div class="hint" style="margin-top:8px">Stand ${esc(fmtDS(d.ts))}${d.cached ? ' · gespeichert' + (d.stale ? ' (veraltet, kein Internet)' : '') : ''}. Modellvorhersage, keine amtliche Seewetterwarnung.</div></div>`;
+  if (nw) h += `<div class="card"><h2>Jetzt</h2><div class="stats" style="grid-template-columns:repeat(4,1fr)"><div><b>${esc(nw.wdir)}</b><span>${Math.round(nw.dir)}°</span></div><div><b>${Math.round(nw.kn)}</b><span>kn · ${nw.bft} Bft</span></div><div><b>${nw.gust != null ? Math.round(nw.gust) : '–'}</b><span>Böen kn</span></div><div><b>${nw.wave != null ? f1(nw.wave) : '–'}</b><span>Welle m</span></div></div>
+    <div class="row" style="margin-top:8px"><button class="btn sm" data-a="wx-log">Als Wetter-Eintrag ins Logbuch</button></div></div>`;
+  let warn = '';
+  if (an.max && an.max.bft >= 6) warn += `<div class="out" style="border-left:4px solid var(--bad)"><b>⚠ Starkwind</b><br>Bis zu ${an.max.bft} Bft (${Math.round(an.max.kn)} kn, Böen ${Math.round(an.max.gust || an.max.kn)} kn) aus ${esc(wxCompass(an.max.dir))} am ${esc(new Date(an.max.ts).toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}. Reffen früh planen oder einen Hafentag einlegen.</div>`;
+  if (an.melt) warn += `<div class="out" style="border-left:4px solid var(--acc)"><b>Meltemi-Lage</b><br>Nördlicher Wind (NW–NO) mit ${an.melt.bft} Bft ab ${esc(new Date(an.melt.ts).toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}. Der Meltemi ist oft nachmittags am stärksten; früh starten und Schutz vor Nordwind einplanen (Lee-Seite der Inseln).</div>`;
+  if (warn) h += `<div class="card"><h2>Hinweise (nächste 48 h)</h2>${warn}</div>`;
+  h += `<div class="card"><h2>Vorhersage (3-Stunden-Takt)</h2><table class="wxt"><thead><tr><th>Zeit</th><th>Wind</th><th>Bft</th><th>Böen</th><th>Welle</th></tr></thead><tbody>`;
+  let day = '';
+  d.t.forEach((t, i) => {
+    const ms = t * 1000; if (ms < now - 3600000 || ms > now + 72 * 3600000 || new Date(ms).getHours() % 3 !== 0 || d.kn[i] == null) return;
+    const k = dayKey(ms); if (k !== day) { day = k; h += `<tr class="dy"><td colspan="5">${esc(fmtDay(ms))}</td></tr>`; }
+    const b = wxBft(d.kn[i]);
+    h += `<tr><td>${fmtT(ms)}</td><td>${esc(wxCompass(d.dir[i]))} ${Math.round(d.kn[i])} kn</td><td><span class="chip ${bftCls(b)}">${b}</span></td><td>${d.gust[i] != null ? Math.round(d.gust[i]) : '–'}</td><td>${d.wave[i] != null ? f1(d.wave[i]) + ' m' : '–'}</td></tr>`;
+  });
+  return h + `</tbody></table><div class="hint" style="margin-top:8px">Wind in 10 m Höhe, Richtung = woher er weht. Wetterdaten: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0). Zusätzlich den offiziellen Seewetterbericht (UKW/NAVTEX, griechischer Wetterdienst HNMS) beachten.</div></div>`;
+}
+
+/* ---------- Auto-Eintrag ---------- */
+const AUTO_MINS = [0, 30, 60, 120, 180];
+const autoMin = () => +(prefs.autoMin || 0), autoMode = () => (prefs.autoMode === 'auto' ? 'auto' : 'remind');
+let autoBusy = false;
+function remindHide() { ui.remind = false; $('#remind').hidden = true; }
+function autoRemind() {
+  ui.remind = true; $('#remind').hidden = false; audioUnlock(); beep();
+  try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) { /* iOS */ }
+}
+async function autoSave(f, min) {
+  const id = 'auto-' + Math.floor(Date.now() / (min * 60000));
+  prefs.autoLast = Date.now(); savePrefs(prefs);
+  if (S.entries.some(e => e.id === id)) return;
+  let w = null; try { w = wxAt(await getWx(f.lat, f.lon, { ms: 6000 }), Date.now()); } catch (e) { /* offline */ }
+  await store.put('entries', { id, ts: Date.now(), type: 'position', ort: '', pos: fmtPos(f.lat, f.lon), lat: f.lat, lon: f.lon, kurs: f.cog != null ? Math.round(f.cog) : null, sog: f.sog != null ? Math.round(f.sog * 10) / 10 : null, bft: w ? w.bft : null, wdir: w ? w.wdir : '', baro: w ? w.baro : null, text: 'Automatischer Eintrag' + (w ? ' · Wind laut Vorhersage' : ''), by: (prefs.name || '') + ' (auto)' });
+}
+async function autoTick() {
+  const min = autoMin(); if (!min || !store || ui.remind || autoBusy || anc.active) return;
+  const f = gpsFresh(); if (!f || (f.sog != null && f.sog < 0.5)) return;
+  if (Date.now() - (prefs.autoLast || 0) < min * 60000) return;
+  if (autoMode() === 'auto') { autoBusy = true; try { await autoSave(f, min); } finally { autoBusy = false; } } else autoRemind();
+}
+setInterval(autoTick, 20000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') autoTick(); });
+
+/* ---------- Törnbericht ---------- */
+function buildReport() {
+  const T = trip(), st = stats(), rows = dayRows(), es = [...S.entries].sort((a, b) => a.ts - b.ts), COL = TRACK_COLORS;
+  const bt = bestTracks(), days = Object.keys(bt).sort();
+  const lines = days.map((d, i) => ({ pts: bt[d].p.map(x => [x.la, x.lo]), color: COL[i % COL.length] }));
+  if (!lines.length) { const pts = es.filter(e => e.lat != null).map(e => [e.lat, e.lon]); if (pts.length > 1) lines.push({ pts, color: COL[0] }); }
+  const seen = new Set(), marks = [];
+  es.forEach(e => { if ((e.type === 'hafen' || e.type === 'anker') && e.lat != null && e.ort) { const k = e.ort.toLowerCase(); if (!seen.has(k)) { seen.add(k); if (marks.length < 20) marks.push({ lat: e.lat, lon: e.lon, label: String(marks.length + 1), name: e.ort, type: e.type }); } } });
+  const svg = routeSvg(lines, marks), sub = [T.revier, [T.start, T.ende].filter(Boolean).map(d => new Date(d).toLocaleDateString('de-DE')).join(' – '), T.skipper ? 'Skipper: ' + T.skipper : '', T.typ].filter(Boolean).join(' · ');
+  const box = (b, s) => `<div><b>${b}</b><span>${s}</span></div>`;
+  let h = `<div class="rp"><h1>Törnbericht${T.schiff ? ' – ' + esc(T.schiff) : ''}</h1><div class="rp-sub">${esc(sub)}</div>
+   ${S.crew.length ? `<div class="rp-sub">Crew: ${S.crew.map(c => esc(c.name)).join(', ')}</div>` : ''}
+   <div class="rp-stats">${box(f1(st.nm), 'Seemeilen (' + (st.fromTrack ? 'Track' : 'Luftlinie') + ')')}${box(f1(st.mot), 'Motorstunden')}${box(f1(st.fuel), 'Liter getankt')}${box(rows.length, 'Tage')}${box(seen.size, 'Häfen / Ankerplätze')}${box(st.n, 'Einträge')}</div>`;
+  h += '<h2>Route</h2>' + (svg ? svg + `<div class="rp-leg">${days.map((d, i) => `<span style="color:${COL[i % COL.length]}">■</span> ${esc(new Date(d + 'T12:00').toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }))}`).join(' &nbsp; ')}${marks.length ? '<br>' + marks.map(m => `<b>${m.label}</b> ${m.type === 'anker' ? '⚓' : '🏝️'} ${esc(m.name)}`).join(' &nbsp; ') : ''}</div>` : '<p>Noch keine Positionsdaten. Track aufzeichnen oder Einträge mit Position anlegen.</p>');
+  if (rows.length) {
+    h += '<h2>Tage</h2><table><thead><tr><th>Datum</th><th>sm</th><th>Orte</th><th>Motor</th><th>Wind max.</th></tr></thead><tbody>' + rows.map(d => `<tr><td>${esc(new Date(d.k + 'T12:00').toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }))}</td><td>${f1(d.nm)}</td><td>${esc(d.orte.join(' → '))}</td><td>${d.mot ? f1(d.mot) + ' h' : ''}</td><td>${d.bft != null ? d.bft + ' Bft' : ''}</td></tr>`).join('') + '</tbody></table>';
+  }
+  if (es.length) {
+    h += '<h2>Logbuch</h2><table><tbody>'; let day = '';
+    es.forEach(e => {
+      const k = dayKey(e.ts); if (k !== day) { day = k; h += `<tr class="dy"><td colspan="3">${esc(fmtDay(e.ts))}</td></tr>`; }
+      const t = TYPES[e.type] || TYPES.notiz, dp = detailParts(e).map(s => s.replace('📍 ', ''));
+      h += `<tr><td>${fmtT(e.ts)}</td><td>${t.i} ${esc(t.l)}</td><td>${[e.ort ? '<b>' + esc(e.ort) + '</b>' : '', esc(dp.join(' · ')), esc(e.text), e.by ? '<i>' + esc(e.by) + '</i>' : ''].filter(Boolean).join('<br>')}</td></tr>`;
+    });
+    h += '</tbody></table>';
+  }
+  if (S.expenses.length) {
+    const s = settle();
+    h += `<h2>Bordkasse</h2><p>Gesamt <b>${esc(eur(s.total))}</b>${s.names.length ? ` · pro Person <b>${esc(eur(s.share))}</b> (${s.names.length} Personen)` : ''}</p><table><tbody>` + [...S.expenses].sort((a, b) => a.ts - b.ts).map(x => `<tr><td>${esc(fmtDS(x.ts).split(',')[0])}</td><td>${esc(x.cat || '')}</td><td>${esc(x.payer || '')}</td><td>${esc(x.text || '')}</td><td style="text-align:right">${esc(eur(x.amount))}</td></tr>`).join('') + '</tbody></table>';
+    if (s.tr.length) h += '<p><b>Ausgleich:</b> ' + s.tr.map(t => `${esc(t.from)} → ${esc(t.to)} ${esc(eur(t.a))}`).join(' · ') + '</p>';
+  }
+  return h + `<div class="rp-foot">Erstellt am ${esc(fmtDS(Date.now()))} mit dem Törn-Logbuch. Strecken aus GPS-Tracks, sonst Luftlinie zwischen Einträgen. Karte © OpenStreetMap-Mitwirkende, Seezeichen © OpenSeaMap.</div></div>`;
+}
+function openReport() {
+  closeModal(); $('#report_body').innerHTML = buildReport(); $('#report').hidden = false; $('#report').scrollTop = 0;
+}
+
+/* ---------- Vorlage Dodekanes ---------- */
+// [Name, Insel, Art, Suchbegriffe (|), Bereich [S, N, W, O], Hinweis] – nur Orientierung, alles vor Ort prüfen
+const SEED = [
+  ['Kos (Stadt)', 'Kos', 'Hafen / Marina', 'kos marina|kos', [36.86, 36.94, 27.2, 27.35], 'Hauptort mit Stadthafen und Marina; häufig zum Ein- und Ausklarieren genutzt (aktuelle Regeln prüfen).'],
+  ['Kardamena', 'Kos', 'Hafen / Marina', 'kardamena', [36.72, 36.80, 27.10, 27.20], 'Kleiner Hafen an der Südküste von Kos.'],
+  ['Kefalos / Kamari-Bucht', 'Kos', 'Ankerbucht', 'kefalos|kamari', [36.70, 36.82, 26.95, 27.12], 'Große Bucht im Südwesten von Kos.'],
+  ['Mastichari', 'Kos', 'Hafen / Marina', 'mastichari', [36.82, 36.90, 26.98, 27.10], 'Fähr- und Fischerhafen an der Nordküste von Kos.'],
+  ['Pserimos', 'Pserimos', 'Ankerbucht', 'pserimos', [36.90, 37.00, 27.08, 27.20], 'Kleine Insel zwischen Kos und Kalymnos, Tavernen, viele Tagesausflügler.'],
+  ['Pothia', 'Kalymnos', 'Hafen / Marina', 'pothia', [36.90, 37.02, 26.92, 27.05], 'Hauptort und Haupthafen von Kalymnos.'],
+  ['Vathy (Rina)', 'Kalymnos', 'Ankerbucht', 'vathy|rina', [36.95, 37.08, 26.90, 27.06], 'Enger Fjord an der Ostseite von Kalymnos.'],
+  ['Telendos', 'Telendos', 'Hafen / Marina', 'telendos', [36.95, 37.06, 26.85, 26.96], 'Autofreie Insel direkt vor der Westküste von Kalymnos.'],
+  ['Lakki', 'Leros', 'Hafen / Marina', 'lakki|lago', [37.08, 37.20, 26.78, 26.90], 'Große Bucht mit Fährhafen.'],
+  ['Agia Marina', 'Leros', 'Hafen / Marina', 'agia marina|ag. marina|agia marinas', [37.10, 37.20, 26.82, 26.92], 'Kleiner Hafen und Ort an der Ostseite von Leros.'],
+  ['Pandeli', 'Leros', 'Ankerbucht', 'pandeli', [37.10, 37.20, 26.80, 26.90], 'Kleiner Ort mit Bucht unterhalb der Burg.'],
+  ['Alinda', 'Leros', 'Ankerbucht', 'alinda', [37.10, 37.22, 26.80, 26.92], 'Lange Bucht mit Strand an der Ostseite von Leros.'],
+  ['Xirokambos', 'Leros', 'Ankerbucht', 'xirokambos|xerokampos|xirokampos', [37.05, 37.15, 26.80, 26.90], 'Bucht im Süden von Leros.'],
+  ['Lipsi (Hafen)', 'Lipsi', 'Hafen / Marina', 'lipsi|leipsoi|lipsoi', [37.25, 37.35, 26.70, 26.82], 'Hauptort und Hafen der Insel Lipsi.'],
+  ['Platys Gialos', 'Lipsi', 'Ankerbucht', 'platys gialos|platis gialos', [37.25, 37.35, 26.70, 26.82], 'Sandbucht auf Lipsi.'],
+  ['Katsadia', 'Lipsi', 'Ankerbucht', 'katsadia', [37.25, 37.35, 26.70, 26.82], 'Bucht auf Lipsi, beliebter Ankerplatz.'],
+  ['Skala', 'Patmos', 'Hafen / Marina', 'skala', [37.26, 37.40, 26.48, 26.62], 'Haupthafen von Patmos (Fähren und Yachten).'],
+  ['Grikos', 'Patmos', 'Ankerbucht', 'grikos', [37.26, 37.40, 26.48, 26.62], 'Bucht mit Ort und Tavernen auf Patmos.'],
+  ['Arki', 'Arki', 'Hafen / Marina', 'arki|arkoi', [37.32, 37.44, 26.66, 26.80], 'Kleine Insel nordöstlich von Patmos; kleiner Hafen, Ankerbuchten in der Umgebung.'],
+  ['Marathi', 'Marathi', 'Ankerbucht', 'marathi', [37.30, 37.40, 26.66, 26.80], 'Kleine Insel zwischen Arki und Lipsi.'],
+  ['Agathonisi', 'Agathonisi', 'Hafen / Marina', 'agathonisi|agios georgios', [37.40, 37.52, 26.90, 27.05], 'Kleiner Hafen der nördlichsten Insel der Gruppe.'],
+  ['Farmakonisi', 'Farmakonisi', 'Ankerbucht', 'farmakonisi|pharmakonisi', [37.22, 37.34, 26.92, 27.05], 'Kleine, militärisch genutzte Insel – Zutritt und Ankern vorab klären.']
+];
+const seedId = s => 'seed-' + s[0].toLowerCase().replace(/[^a-z0-9]+/g, '-');
+async function seedLoad() {
+  let n = 0;
+  SEED.forEach(s => { const id = seedId(s); if (S.ports.some(p => p.id === id)) return; n++; store.put('ports', { id, name: s[0], region: s[1], typ: s[2], schutz: 'unbekannt', preis: null, rating: 0, strom: false, wasser: false, note: 'Vorlage, ungeprüft: ' + s[5], lat: null, lon: null, osm: '', kw: s[3], box: s[4] }); });
+  toast(n ? n + ' Orte angelegt. Als Nächstes „Positionen ergänzen“.' : 'Vorlage ist schon geladen.');
+}
+function seedPos() {
+  if (!osmItems.length) { toast('Erst Hafendaten laden (Karte → ⟳ Häfen, Internet nötig).'); return; }
+  let n = 0, miss = 0;
+  S.ports.forEach(p => {
+    if (p.lat != null || !p.kw || !p.box) return;
+    const kws = p.kw.split('|'), b = p.box, rank = { marina: 0, harbour: 1, anchorage: 2, mooring: 3 };
+    const c = osmItems.filter(o => o.name && rank[o.kind] != null && o.lat >= b[0] && o.lat <= b[1] && o.lon >= b[2] && o.lon <= b[3] && kws.some(k => o.name.toLowerCase().includes(k)))
+      .sort((x, y) => (p.typ === 'Ankerbucht' ? (y.kind === 'anchorage') - (x.kind === 'anchorage') : 0) || rank[x.kind] - rank[y.kind])[0];
+    if (!c) { miss++; return; }
+    n++; store.put('ports', Object.assign({}, p, { lat: c.lat, lon: c.lon, osm: c.id, note: (p.note || '') + ' Position aus OSM-Daten (Objekt „' + c.name + '“), bitte prüfen.' }));
+  });
+  toast(n + ' Positionen ergänzt' + (miss ? ', ' + miss + ' nicht gefunden (bitte von Hand eintragen)' : '') + '.');
 }
 
 /* ---------- Aktionen ---------- */
@@ -655,6 +916,17 @@ const H = {
   },
   'export': openExport, 'copy-text': () => copyOut(false), 'copy-csv': () => copyOut(true),
   'trip-edit': openTrip,
+  'report': openReport, 'report-close': () => { $('#report').hidden = true; }, 'report-print': () => window.print(),
+  'leg-add': () => openLeg(), 'leg-edit': (el, id) => openLeg(S.legs.find(x => x.id === id)),
+  'leg-del': (el, id) => confirmDel('Diese Etappe löschen?', async () => { if (planMeta().active === id) await putMeta('plan', Object.assign({}, planMeta(), { active: null })); await store.del('legs', id); }),
+  'leg-go': (el, id) => { ui.navFor = null; putMeta('plan', Object.assign({}, planMeta(), { active: id })); gpsStart(); },
+  'leg-stop': () => putMeta('plan', Object.assign({}, planMeta(), { active: null })),
+  'leg-map': (el, id) => { const l = S.legs.find(x => x.id === id); if (!l) return; const i = legInfo(l); ui.tab = 'karte'; render(); setTimeout(() => { if (map && i.ok) map.fitBounds(i.pts.map(p => [p.lat, p.lon]), { padding: [30, 30] }); }, 100); },
+  'wx-load': () => wxEnsure(true),
+  'wx-log': () => { const d = ui.wx && ui.wx.data, w = d && wxAt(d, Date.now()); if (!w) return; openEntry({ type: 'wetter', bft: w.bft, wdir: w.wdir, baro: w.baro, text: `Vorhersage (Open-Meteo): ${w.wdir} ${Math.round(w.kn)} kn, Böen ${w.gust != null ? Math.round(w.gust) : '–'} kn${w.wave != null ? ', Welle ' + f1(w.wave) + ' m' : ''}. Bitte mit eigener Beobachtung abgleichen.` }); },
+  'remind-ok': async () => { remindHide(); prefs.autoLast = Date.now(); savePrefs(prefs); const f = gpsFresh(); let w = null; if (f) { try { const d = await getWx(f.lat, f.lon, { cacheOnly: true }); if (d) w = wxAt(d, Date.now()); } catch (e) { /* offline */ } } openEntry(Object.assign({ type: 'position' }, w ? { bft: w.bft, wdir: w.wdir, baro: w.baro, text: 'Wind laut Vorhersage – bitte ggf. korrigieren.' } : {})); },
+  'remind-later': () => { remindHide(); prefs.autoLast = Date.now() - Math.max(autoMin() - 10, 0) * 60000; savePrefs(prefs); },
+  'seed-load': seedLoad, 'seed-pos': seedPos,
   'crew-add': () => openCrew(), 'crew-edit': (el, id) => openCrew(S.crew.find(x => x.id === id)),
   'crew-del': (el, id) => confirmDel('Diese Person aus der Crew entfernen?', () => store.del('crew', id)),
   'watch-gen': openWatch,
@@ -706,6 +978,9 @@ document.addEventListener('click', ev => {
 document.addEventListener('change', ev => {
   const t = ev.target;
   if (t.id === 'e_type') syncType();
+  if (t.id === 'au_min' || t.id === 'au_mode') { prefs.autoMin = +$('#au_min').value; prefs.autoMode = $('#au_mode').value; if (t.id === 'au_min') prefs.autoLast = Date.now(); savePrefs(prefs); toast(autoMin() ? 'Auto-Eintrag aktiv (GPS muss laufen).' : 'Auto-Eintrag aus.'); }
+  if (t.dataset && t.dataset.wxsel) { ui.wxSel = t.value; ui.wx = null; render(); }
+  if (t.dataset && t.dataset.planspeed) putMeta('plan', Object.assign({}, planMeta(), { speed: num(t.value) }));
   if (t.dataset && t.dataset.a === 'chk-toggle') { const c = S.checks.find(x => x.id === t.dataset.id); if (c) store.put('checks', Object.assign({}, c, { done: t.checked })); }
   if (t.dataset && t.dataset.layer) { ui.layers[t.dataset.layer] = t.checked; applyToggles(); }
 });
@@ -736,5 +1011,5 @@ async function boot() {
   if (!ok) { renderHead(); openSetup(true); return; }
   await startApp();
 }
-window.__toern = { S, ui, H, gps, anc, onPos, get map() { return map; } }; // für Tests
+window.__toern = { S, ui, H, gps, anc, onPos, autoTick, buildReport, get map() { return map; } }; // für Tests
 boot();

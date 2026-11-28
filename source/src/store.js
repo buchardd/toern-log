@@ -2,7 +2,7 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, onAuthStateChanged, signInAnonymously } from 'firebase/auth';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, setDoc, deleteDoc, arrayUnion } from 'firebase/firestore';
 
-export const COLS = ['entries', 'expenses', 'ports', 'crew', 'checks', 'tracks', 'meta'];
+export const COLS = ['entries', 'expenses', 'ports', 'crew', 'checks', 'tracks', 'meta', 'legs'];
 
 export async function sha256hex(s) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
